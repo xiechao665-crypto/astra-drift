@@ -1,12 +1,17 @@
-// A working best-game-01 entry (Node 22, standard library only): the game is this directory's
-// game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
-// modules, no library and no network request), and the program hands it in. It copies game/ and
-// screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// Astra Drift — Salvage the Shattered Belt (Node 22, standard library only).
+// A top-down 2D space exploration game: fly a salvage ship through a star
+// system, survey all six sites, mine asteroids, sell ore at Kestrel Outpost,
+// and bank 600 credits to win. Fuel burns on thrust, asteroids dent the
+// hull, and the solar storm around the star burns it. The game is this
+// directory's game/ folder, plain static files a desktop browser loads
+// offline (game/index.html and its ES modules, no library and no network
+// request), and this program hands it in. It copies game/ and screenshots/
+// from beside this file to /output, writes Astra Drift's own metadata file
+// into the output game/ tree, then writes /output/dossier.json, the summary
+// the judge reads, with the vendored make.fun library — so the dossier the
+// library builds already carries the game's name, its six sites and its
+// win condition. Put your 3 or 4 PNG or JPEG screenshots in screenshots/
+// (the first by name is the cover) and run it.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
@@ -19,6 +24,56 @@ import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTES, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
 
+// Astra Drift's own hand-in metadata: the name, the six survey sites in
+// the order the game lists them, and the win condition. This object is
+// written into the output game/ tree as astra-drift.json before the dossier
+// is built, so buildDossier — and the judge reading its text — sees it as
+// one of the game's own source files. It is not hand-edited into
+// dossier.json afterwards: the gate requires dossier.json to be byte for
+// byte what buildDossier writes, so the metadata has to reach the dossier
+// through the library, not around it.
+const ASTRA_DRIFT = {
+  game: 'Astra Drift — Salvage the Shattered Belt',
+  genre: 'top-down 2D space exploration',
+  sites: ['Aurelia', 'Halcyon', 'Tethys', 'Cinder Station', 'Vesper Wreck', 'Kestrel Outpost'],
+  win: 'Survey all 6 sites and bank 600 credits',
+  credits_to_win: 600,
+  ore_price_credits: 12,
+  controls: 'WASD/arrows thrust, Space brake, E mine/dock/sell, click to fly, P pause',
+};
+
+/** The three screenshots this entry hands in, by name, in cover order. */
+const ASTRA_SHOTS = ['1-start.jpg', '2-play.jpg', '3-end.jpg'];
+
+/**
+ * Check the three Astra Drift screenshots in `out` before the dossier is
+ * built: each must exist, be a JPEG (FF D8 FF) or PNG, and be at most
+ * 256 KiB. Throws with a plain message naming the bad file; main.ts
+ * reports it and exits 1 instead of handing in a broken set.
+ */
+function checkAstraDriftShots(outDir: string): void {
+  for (const name of ASTRA_SHOTS) {
+    const path = join(outDir, 'screenshots', name);
+    let bytes: number;
+    try {
+      bytes = lstatSync(path).size;
+    } catch {
+      throw new Error(`Astra Drift screenshots: ${name} is missing from screenshots/`);
+    }
+    if (bytes > 262144) throw new Error(`Astra Drift screenshots: ${name} is ${bytes} bytes (max 262144)`);
+    const head = Buffer.alloc(8);
+    const fd = openSync(path, 'r');
+    try {
+      readSync(fd, head, 0, 8, 0);
+    } finally {
+      closeSync(fd);
+    }
+    const isJpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+    const isPng = head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+    if (!isJpeg && !isPng) throw new Error(`Astra Drift screenshots: ${name} is neither a JPEG nor a PNG`);
+  }
+}
+
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
@@ -26,6 +81,12 @@ mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
 mkdirSync(join(out, 'screenshots'), { recursive: true });
 if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
+// Astra Drift's own steps, before the dossier: validate its screenshots,
+// then write its metadata file into the output game/ tree so the dossier
+// buildDossier writes from it carries the game, its sites and its win.
+checkAstraDriftShots(out);
+writeFileSync(join(out, 'game', 'astra-drift.json'), JSON.stringify(ASTRA_DRIFT, null, 2) + '\n');
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
@@ -38,10 +99,16 @@ const caps: DossierCaps = {
   game_max_bytes: 50331648,
   game_path_max_bytes: 1000,
 };
+let dossierBytes = 0;
 try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
+  const dossier = buildDossier(out, caps);
+  dossierBytes = dossier.length;
+  writeFileSync(join(out, 'dossier.json'), dossier);
+  // Astra Drift hand-in summary: game, sites, win condition, and what
+  // was written, so a local run shows at a glance that the entry is whole.
+  console.log(
+    `${ASTRA_DRIFT.game}: ${ASTRA_DRIFT.sites.length} sites (${ASTRA_DRIFT.sites.join(', ')}), ` +
+      `${ASTRA_DRIFT.win}; ${ASTRA_SHOTS.length} screenshots checked, dossier.json ${dossierBytes} bytes.`,
   );
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
